@@ -1,6 +1,6 @@
 #pragma once
 // ============================================================================
-//  Phase 90 (Studio Wiga) — moteur DSP (C++17 pur, sans JUCE : testé seul par dsp_test.cpp)
+//  Phase 90 (NINE HANDS | DSP) — moteur DSP (C++17 pur, sans JUCE : testé seul par dsp_test.cpp)
 // Modèle"composant par composant" Phase 90 :
 //   ENTRÉE : buffer à gain unité, polarisé sur la référence 5.1 V (Zener D2) ;
 //            liaison C5 0.01 µF / 470k -> passe-haut ≈ 34 Hz.
