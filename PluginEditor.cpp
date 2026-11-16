@@ -628,7 +628,7 @@ PopupMenu Phase90Editor::buildContextMenu (int learnIdx)
     PopupMenu factory;
     const auto& fp = Phase90Processor::factoryPresets();
     for (int i = 0; i < (int) fp.size(); ++i)
-        factory.addItem (100 + i, String (i + 1) + ". " + fp[(size_t) i].name, true, proc.presetName == fp[(size_t) i].name);
+        NineHandsMenu::addItem (factory, 100 + i, String (i + 1) + ". " + fp[(size_t) i].name, NineHandsMenu::icoDot, true, proc.presetName == fp[(size_t) i].name);
     menu.addSubMenu ("Factory presets", factory);
     PopupMenu load, save;
     for (int s = 1; s <= 9; ++s)
@@ -643,28 +643,25 @@ PopupMenu Phase90Editor::buildContextMenu (int learnIdx)
 
     auto flag = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load() > 0.5f; };
     PopupMenu settings, syncM;
-    settings.addItem (520, "Voicing: Script '74 (no R28, smooth)", true, ! proc.isBlock());
-    settings.addItem (521, "Voicing: Block '77 (R28, more mids)", true, proc.isBlock());
-    settings.addSeparator();
+    settings.addSectionHeader ("Sync");
     for (int i = 0; i < Phase90Processor::numSyncStates; ++i)
-        syncM.addItem (530 + i, i == 0 ? String ("Off (SPEED in Hz)") : "Sync " + Phase90Processor::syncDivisionName (i), true, proc.syncState() == i);
-    settings.addSubMenu ("Tempo sync (" + String (proc.hostBpm.load(), 1) + " BPM)", syncM);
+        syncM.addItem (530 + i, i == 0 ? String ("Off") : "Sync " + Phase90Processor::syncDivisionName (i), true, proc.syncState() == i);
+    settings.addSubMenu ("Tempo sync to host", syncM);
     settings.addItem (502, "Stereo spread (right channel LFO inverted)", true, flag ("stereo"));
+    settings.addSectionHeader ("Voicing");
     settings.addItem (504, "Speed ring pulses with the LFO", true, flag ("ticklfo"));
+    settings.addItem (520, "Script '74 (smooth)", true, ! proc.isBlock());
+    settings.addItem (521, "Block '77 (more mids)", true, proc.isBlock());
     menu.addSubMenu ("Settings", settings);
     menu.addSeparator();
 
     PopupMenu midi;
     midi.addSectionHeader ("MIDI Learn");
-    for (int i = 0; i < Phase90Processor::numLearn; ++i)
-        midi.addItem (1000 + i, "Learn: " + String (Phase90Processor::learnName (i)) + "  (" + ccText (i) + ")", true, lt == i);
+    for (int i : { 1, 2, 3, 0 })
+        NineHandsMenu::addItem (midi, 1000 + i, "Learn: " + String (Phase90Processor::learnName (i)) + " (" + ccText (i) + ")", i == 0 ? NineHandsMenu::icoSwitch : NineHandsMenu::icoMidi, true, lt == i);
     midi.addSeparator();
     midi.addItem (1200, "Cancel MIDI learn", lt >= 0);
     midi.addItem (1201, "Clear all MIDI assignments");
-    midi.addSeparator();
-    NineHandsWindow::addMidiFootswitchMode (midi, ! flag ("ccmomentary"));
-    midi.addSeparator();
-    NineHandsWindow::addProgramChangeInfo (midi);
     menu.addSubMenu ("MIDI", midi);
     menu.addSeparator();
 

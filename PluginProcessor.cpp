@@ -93,7 +93,7 @@ double Phase90Processor::syncDivisionBeats (int i)
 }
 const char* Phase90Processor::learnName (int i)
 {
-    static const char* n[numLearn] = { "Footswitch", "Speed", "Script / Block", "Sync button" };
+    static const char* n[numLearn] = { "Bypass", "Speed", "Script/Block", "Sync button" };
     return n[jlimit (0, numLearn - 1, i)];
 }
 
@@ -112,7 +112,7 @@ void Phase90Processor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
 
     // ---- MIDI : learn, CC, program change
     const int chan = (int) rMidiChan->load (std::memory_order_relaxed);
-    const bool momentary = rCcMomentary->load (std::memory_order_relaxed) > 0.5f;
+    const bool momentary = false;                   // footswitch MIDI : 127 = on / 0 = off (menu final)
     for (const auto m : midi)
     {
         const auto msg = m.getMessage();
@@ -143,10 +143,6 @@ void Phase90Processor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
                 if (high && ! syncCcWasHigh) pendingSyncStep.fetch_add (1);
                 syncCcWasHigh = high;
             }
-        }
-        else if (msg.isProgramChange())
-        {
-            pendingProgram.store (msg.getProgramChangeNumber());
         }
     }
     midi.clear();       // anti-gel v2 : plus de triggerAsyncUpdate() depuis l'audio, le timer vide la file
