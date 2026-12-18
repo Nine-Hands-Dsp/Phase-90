@@ -346,6 +346,7 @@ void Phase90Processor::setStateInformation (const void* data, int size)
                 int idx = -1;
                 for (int i = 0; i < p9ui::numSizes; ++i) if (uh > 0 && std::abs (uh - p9ui::sizeHeights[i]) <= 2) idx = i;
                 uiSizeIdx = jlimit (-1, 2, xml->getIntAttribute ("uiSize", idx));
+                uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
             }
             presetName = xml->getStringAttribute ("presetName");
             currentProgram = xml->getIntAttribute ("program", 0);
