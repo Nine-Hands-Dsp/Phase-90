@@ -85,7 +85,7 @@ Phase90Editor::Phase90Editor (Phase90Processor& p)
     getConstrainer()->setFixedAspectRatio (aspect);
     hostLock.setLimits (roundToInt (p9ui::heightDefault * aspect), p9ui::heightDefault, roundToInt (p9ui::heightMax * aspect), p9ui::heightMax);
     setOpaque (true);
-    // taille de la fenetre : celle choisie pour elle (enregistree avec le projet), sinon la taille par defaut
+    // taille de la fenetre : celle choisie pour elle (le temps de la session), sinon la taille par defaut
     sizeKeeper.open (*this, WigaWindowSize::file (JucePlugin_Name), proc.ownSize, { { 60, sizeHeight (0) }, { 75, sizeHeight (1) }, { 100, sizeHeight (2) } }, p9ui::heightMax, [this] (int h) { setWindowHeight (h); });
     rebuildCaches();
 

@@ -68,7 +68,7 @@ public:
     NineHandsPresets::Library presets { JucePlugin_Name, [this] (juce::XmlElement& x) { writePreset (x); }, [this] (const juce::XmlElement& x) { readPreset (x); },
                                         [this] { currentPreset = NineHandsPresets::userIndex; ++presetCounter; }, [] (NineHandsPresets::Library& l) { l.importSlots (l.appData().getChildFile ("Phase 90").getChildFile ("user_presets.xml")); } };
     std::atomic<int> lastLearned { -1 };      // pour l'affichage
-    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, le temps de la session
 
     // ----- infos pour l'interface
     std::atomic<float> lfoVisual { 0.5f }, sweepVisual { 1000.0f };
