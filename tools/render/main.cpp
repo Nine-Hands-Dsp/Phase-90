@@ -1,6 +1,9 @@
 // Captures PNG de la fenetre reelle de Phase 90 (meme code que le plugin), pour l'apercu et la notice.
 #include "PluginProcessor.h"
+#include <juce_gui_extra/juce_gui_extra.h>
+#define private public          // outil de captures : acces a l'etat interne de l'editeur
 #include "PluginEditor.h"
+#undef private
 #include "BinaryData.h"
 using namespace juce;
 

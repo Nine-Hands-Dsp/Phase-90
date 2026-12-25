@@ -1,3 +1,10 @@
 build-render/
+build/
+dist/
+JUCE/
 tools/__pycache__/
-docs/*.pdf
+docs/
+tools/manual.py
+tools/manual/
+tools/manual_assets/
+build-linux/

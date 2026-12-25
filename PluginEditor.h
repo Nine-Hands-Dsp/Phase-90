@@ -36,7 +36,7 @@ public:
     static int sizeHeight (int idx) { return p9ui::sizeHeights[juce::jlimit (0, p9ui::numSizes - 1, idx)]; }
     void setWindowHeight (int h);
     // outil de rendu (captures) : echelle forcee, etat lumineux immediat
-    void forceRenderScale (float sc) { forcedScale = sc; rebuildCaches (sc); }
+    void forceRenderScale (float sc) { forcedScale = sc; if (knob != nullptr) knob->setForcedScale (sc); rebuildCaches (sc); }
     void settleForCapture();
     void setGlowPercent (int pc);
     void flash (const juce::String& text, double seconds = 2.5);
@@ -83,6 +83,8 @@ private:
     std::unique_ptr<nh::Knob> knob;
 
     juce::Image background, bgScaled, ticksCore, ticksGlow, syncCore, syncGlow, fsRefl;
+    juce::Image sTicksCore, sTicksGlow, sSyncCore, sSyncGlow, sFsRefl;   // calques reduits a la taille physique (bords nets)
+    float paintScale = 0.0f;                        // echelle physique relevee dans paint() (lecture seule)
     int cacheW = 0, cacheH = 0;
     float cacheScale = 0.0f, forcedScale = 0.0f;
     int resizeSettle = 0, openHeight = 0;

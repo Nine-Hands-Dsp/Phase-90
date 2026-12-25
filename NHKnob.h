@@ -9,12 +9,12 @@ struct KnobStyle      // hors de la classe : GCC / Clang refusent `Style s = {}`
     float startAngle = juce::degreesToRadians (-135.0f);
     float endAngle   = juce::degreesToRadians ( 135.0f);
     juce::Point<float> shadowOffset { 0.025f, 0.025f };   // lumiere en haut a gauche a 45 deg -> ombre a 45 deg vers le bas a droite
-    float blurMax    = juce::degreesToRadians (40.0f);
-    float blurStep   = juce::degreesToRadians (3.0f);
-    float blurDecay  = 0.6f;
     float dragPixels = 250.0f;
 };
 
+// Potard en calques : ombre, couronne, chapeau, usure et index tournent ensemble au meme angle, nets
+// (aucun flou de mouvement) ; les reflets restent fixes. Calques reduits une fois a la taille physique
+// (par moities successives : bords nets) puis tournes a 1:1.
 class Knob : public juce::Component, private juce::Timer
 {
 public:
@@ -27,17 +27,17 @@ public:
           attachment (p, [this] (float v) { target = param.convertTo0to1 (v); }, nullptr)
     {
         attachment.sendInitialUpdate();
-        shown = target;
-        lastAngle = angleFor (shown);
         startTimerHz (30);
     }
 
     std::function<void (const juce::MouseEvent&)> onRightClick;
+    void setForcedScale (float s) { forcedScale = s; resizeSettle = 1; }   // outil de captures
 
     void resized() override { resizeSettle = frame.isValid() ? 3 : 1; }
 
     void paint (juce::Graphics& g) override
     {
+        paintScale = (float) g.getInternalContext().getPhysicalPixelScaleFactor();   // lecture seule
         if (frame.isValid()) g.drawImage (frame, getLocalBounds().toFloat());
     }
 
@@ -55,7 +55,11 @@ public:
     }
     void mouseUp (const juce::MouseEvent&) override { if (dragging) attachment.endGesture(); dragging = false; }
     void mouseDoubleClick (const juce::MouseEvent& e) override { if (! e.mods.isPopupMenu()) setNormalised (param.getDefaultValue(), false); }
-    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override { setNormalised (target + w.deltaY * 0.05f, false); }
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        const float d = std::abs (w.deltaY) > 1.0e-6f ? w.deltaY : w.deltaX;
+        setNormalised (target + d * (w.isReversed ? -1.0f : 1.0f) * (e.mods.isShiftDown() ? 0.01f : 0.05f), false);
+    }
 
 private:
     float angleFor (float v) const { return style.startAngle + v * (style.endAngle - style.startAngle); }
@@ -66,6 +70,31 @@ private:
         const auto plain = param.convertFrom0to1 (target);
         if (inGesture) attachment.setValueAsPartOfGesture (plain);
         else           attachment.setValueAsCompleteGesture (plain);
+    }
+
+    float currentScale() const
+    {
+        if (forcedScale > 0.0f) return forcedScale;
+        return juce::jlimit (1.0f, 4.0f, juce::jmax ((float) juce::Component::getApproximateScaleFactorForComponent (this), paintScale));
+    }
+
+    static juce::Image fit (const juce::Image& src, int px)
+    {
+        if (src.isNull() || px <= 0) return {};
+        juce::Image cur = src;
+        while (cur.getWidth() / 2 >= px)                 // jamais plus de 2x d'un coup
+        {
+            juce::Image half (juce::Image::ARGB, cur.getWidth() / 2, cur.getHeight() / 2, true);
+            juce::Graphics g (half);
+            g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+            g.drawImage (cur, half.getBounds().toFloat());
+            cur = half;
+        }
+        juce::Image out (juce::Image::ARGB, px, px, true);
+        juce::Graphics g (out);
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
+        g.drawImage (cur, juce::Rectangle<float> (0.0f, 0.0f, (float) px, (float) px), juce::RectanglePlacement::centred);
+        return out;
     }
 
     juce::AffineTransform place (const juce::Image& img, juce::Point<float> c, float a) const
@@ -79,24 +108,15 @@ private:
         if (++scaleTick >= 8)
         {
             scaleTick = 0;
-            const auto s = juce::jmax (1.0f, juce::Component::getApproximateScaleFactorForComponent (this));
-            if (std::abs (s - scale) > 0.01f && resizeSettle == 0) resizeSettle = 1;
+            if (std::abs (currentScale() - scale) > 0.01f && resizeSettle == 0) resizeSettle = 1;
         }
         if (resizeSettle > 0 && --resizeSettle == 0) { rebuildCache(); dirty = true; }
 
-        shown = target;
-        const auto a = angleFor (shown);
-        const auto v = a - lastAngle;
-        lastAngle = a;
-        if (std::abs (v) > 1.0e-5f) blurDir = v > 0.0f ? 1.0f : -1.0f;
-        blurSpan = juce::jmax (juce::jmin (std::abs (v), style.blurMax), blurSpan * style.blurDecay);
-        if (blurSpan < 0.002f) blurSpan = 0.0f;
-
-        const bool changed = dirty || std::abs (a - drawnAngle) > 1.0e-4f || blurSpan != drawnSpan;
-        if (changed && stack.isValid())
+        const auto a = angleFor (target);
+        if ((dirty || std::abs (a - drawnAngle) > 1.0e-4f) && stack.isValid())
         {
             renderFrame (a);
-            drawnAngle = a; drawnSpan = blurSpan; dirty = false;
+            drawnAngle = a; dirty = false;
             repaint();
         }
     }
@@ -105,11 +125,7 @@ private:
     {
         const int w = juce::roundToInt (getWidth() * scale), h = juce::roundToInt (getHeight() * scale);
         if (w <= 0 || h <= 0) return;
-        if (frame.getWidth() != w || frame.getHeight() != h)
-        {
-            frame   = juce::Image (juce::Image::ARGB, w, h, true);
-            scratch = juce::Image (juce::Image::ARGB, w, h, true);
-        }
+        if (frame.getWidth() != w || frame.getHeight() != h) frame = juce::Image (juce::Image::ARGB, w, h, true);
         frame.clear (frame.getBounds());
         juce::Graphics g (frame);
         g.addTransform (juce::AffineTransform::scale (scale));
@@ -117,60 +133,31 @@ private:
         const auto b = getLocalBounds().toFloat();
         const auto d = juce::jmin (b.getWidth(), b.getHeight());
         const auto c = b.getCentre();
-        if (shadowCache.isValid()) drawBlurred (g, shadowCache, c + style.shadowOffset * d, a);
-        drawBlurred (g, stack, c, a);
-        if (highlightCache.isValid()) g.drawImage (highlightCache, b.withSizeKeepingCentre (d, d));
-    }
-
-    void drawBlurred (juce::Graphics& g, const juce::Image& img, juce::Point<float> c, float a)
-    {
-        if (blurSpan <= 0.0f) { g.drawImageTransformed (img, place (img, c, a), false); return; }
-        const int n = juce::jlimit (4, 16, (int) std::ceil (blurSpan / style.blurStep) + 1);
-        scratch.clear (scratch.getBounds());
-        {
-            juce::Graphics gs (scratch);
-            gs.addTransform (juce::AffineTransform::scale (scale));
-            gs.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-            for (int k = 0; k < n; ++k)
-            {
-                const auto t = (float) k / (float) (n - 1);
-                gs.setOpacity (1.0f / (float) (k + 1)); // moyenne progressive exacte
-                gs.drawImageTransformed (img, place (img, c, a - blurDir * blurSpan * t), false);
-            }
-        }
-        g.drawImage (scratch, getLocalBounds().toFloat());
+        if (shadowCache.isValid()) g.drawImageTransformed (shadowCache, place (shadowCache, c + style.shadowOffset * d, a), false);
+        g.drawImageTransformed (stack, place (stack, c, a), false);
+        if (highlightCache.isValid()) g.drawImageTransformed (highlightCache, place (highlightCache, c, 0.0f), false);
     }
 
     void rebuildCache()
     {
-        scale = juce::jmax (1.0f, juce::Component::getApproximateScaleFactorForComponent (this));
+        scale = currentScale();
         const int px = juce::roundToInt (juce::jmin (getWidth(), getHeight()) * scale);
         if (px <= 0) return;
-        auto fit = [px] (const juce::Image& src)
-        {
-            if (src.isNull()) return juce::Image();
-            juce::Image out (juce::Image::ARGB, px, px, true);
-            juce::Graphics g (out);
-            g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
-            g.drawImage (src, juce::Rectangle<float> (0.0f, 0.0f, (float) px, (float) px), juce::RectanglePlacement::centred);
-            return out;
-        };
-        shadowCache = fit (layers.shadow);
-        highlightCache = fit (layers.highlight);
+        shadowCache = fit (layers.shadow, px);
+        highlightCache = fit (layers.highlight, px);
         stack = juce::Image (juce::Image::ARGB, px, px, true);
         juce::Graphics g (stack);
         for (auto* l : { &layers.crown, &layers.cap, &layers.wear, &layers.marker })
-            if (l->isValid()) g.drawImageAt (fit (*l), 0, 0);
+            if (l->isValid()) g.drawImageAt (fit (*l, px), 0, 0);
     }
 
     juce::RangedAudioParameter& param;
     Layers layers;
     Style style;
     juce::ParameterAttachment attachment;
-    juce::Image stack, shadowCache, highlightCache, frame, scratch;
-    float scale = 1.0f, target = 0.0f, shown = 0.0f, lastAngle = 0.0f;
-    float blurSpan = 0.0f, blurDir = 1.0f, lastY = 0.0f;
-    float drawnAngle = 1.0e9f, drawnSpan = -1.0f;
+    juce::Image stack, shadowCache, highlightCache, frame;
+    float scale = 1.0f, target = 0.0f, lastY = 0.0f, paintScale = 0.0f, forcedScale = 0.0f;
+    float drawnAngle = 1.0e9f;
     int resizeSettle = 0, scaleTick = 0;
     bool dragging = false, dirty = true;
 };

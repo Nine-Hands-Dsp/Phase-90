@@ -11,7 +11,7 @@ juce_add_binary_data(Phase90Assets SOURCES
   ${W}/knob_shadow.png ${W}/knob_crown.png ${W}/knob_cap.png ${W}/knob_marker.png ${W}/knob_highlight.png
   ${W}/Poppins-Regular.ttf ${W}/Poppins-Medium.ttf ${W}/Poppins-Bold.ttf ${W}/Poppins-Light.ttf ${W}/NineHandsLogoBlack.svg)
 juce_add_console_app(Phase90Render PRODUCT_NAME "Phase90Render")
-target_sources(Phase90Render PRIVATE main.cpp ${W}/PluginProcessor.cpp ${W}/PluginEditor.cpp)
+target_sources(Phase90Render PRIVATE main.cpp ${W}/PluginProcessor.cpp ${W}/PluginEditor.cpp ${W}/WindowMinSize.cpp)
 target_include_directories(Phase90Render PRIVATE ${W})
 target_compile_definitions(Phase90Render PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_ALSA=0 JUCE_JACK=0
   JUCE_USE_XRANDR=0 JUCE_USE_XINERAMA=0 JUCE_USE_XCURSOR=0 JUCE_USE_XSHM=0 JucePlugin_Name="Phase 90" JucePlugin_Build_VST3=0

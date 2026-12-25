@@ -45,13 +45,13 @@ struct Jfet
 {
     double ron = 400.0;     // rDS à VGS = 0
     double vp  = -2.4;      // tension de pincement
-    inline double rds (double vgs) const
+    inline double onFactor (double vgs) const       // 1 a VGS = 0, ~0 au pincement (coude arrondi)
     {
-        const double u = 1.0 - vgs / vp;                 // 1 à VGS = 0, 0 au pincement
-        constexpr double k = 28.0;                       // arrondi du coude de pincement
-        const double us = u > 0.4 ? u : std::log1p (std::exp (k * u)) / k;
-        return ron / std::max (us, 1.0e-9);
+        const double u = 1.0 - vgs / vp;
+        constexpr double k = 28.0;
+        return u > 0.4 ? u : std::log1p (std::exp (k * u)) / k;
     }
+    inline double rds (double vgs) const { return ron / std::max (onFactor (vgs), 1.0e-9); }
 };
 
 //------------------------------------------------------------------------------
@@ -59,17 +59,19 @@ struct Jfet
 //   y = x - 2·LP(x - inject)   (inject = a·f : réinjection éventuelle de R28 vers le nœud +)
 struct AllpassStage
 {
-    double s = 0;
-    inline double process (double x, double g, double inject = 0.0)
+    double s = 0;        // etat de l'integrateur (tension du condensateur)
+    double vds = 0;      // tension aux bornes de la resistance variable (noeud +) au dernier echantillon
+    // y = a * x + b pour le G donne (sert a resoudre la boucle de R28 sans retard d'un echantillon)
+    inline void affine (double G, double& a, double& b) const { a = 1.0 - 2.0 * G; b = -2.0 * (1.0 - G) * s; }
+    inline double process (double x, double G)
     {
-        const double G = g / (1.0 + g);
-        const double in = x - inject;
-        const double v = (in - s) * G;
+        const double v = (x - s) * G;
         const double lp = v + s;
         s = lp + v;
-        return x - 2.0 * lp;        // inverseur : -1 en continu, +1 en haut du spectre
+        vds = x - lp;                // le JFET (en parallele avec 24k) voit la partie passe-haut du signal
+        return x - 2.0 * lp;         // inverseur : -1 en continu, +1 en haut du spectre
     }
-    void reset() { s = 0; }
+    void reset() { s = 0; vds = 0; }
 };
 
 //------------------------------------------------------------------------------
@@ -97,7 +99,12 @@ public:
     };
 
     static constexpr double C = 47.0e-9, Rpar = 24.0e3, Rf = 24.0e3;
-    static constexpr double VgsTop = -0.80, VgsBottom = -2.55;     // excursion du triangle sur les grilles (trimmer réglé)
+    // excursion du triangle sur les grilles (trimmer regle) : SCRIPT = pont 3,9M / 1M entre le LFO et la polarisation,
+    // BLOCK = pont 2,1M / 750k (rapport 0,263 contre 0,204) : balayage ~29 % plus large autour du meme point de repos
+    static constexpr double VgsTop = -0.80, VgsBottom = -2.55;     // SCRIPT
+    static constexpr double kBlockSwing = (0.75 / 2.85) / (1.0 / 4.9);
+    static constexpr double kVgsMid = 0.5 * (VgsTop + VgsBottom), kVgsHalf = 0.5 * (VgsBottom - VgsTop);
+    static constexpr double kVolt = 0.5;          // 0 dBFS = 0,5 V crete sur les noeuds du circuit (niveau guitare)
     static constexpr double kSeriesScript = 10.9e3, kSeriesBlock = 9.3e3;
     static constexpr double kLfoK = 0.1 * (470.0e3 + 10.9e3);      // Hz·ohm (C7 = 0.01 µF + seuils du trigger)
 
@@ -121,7 +128,6 @@ public:
             ch.hpIn.set (fs, 34.0); ch.hpOut.set (fs, 22.0);
             ch.hpIn.reset(); ch.hpOut.reset();
             for (auto& st : ch.ap) st.reset();
-            ch.fb = 0;
         }
         // 4 JFET non appariés (dispersion de fabrication, comme une vraie pédale)
         const double ronK[4] { 1.00, 1.06, 0.95, 1.03 };
@@ -137,8 +143,12 @@ public:
         const double R = r * Rpar / (r + Rpar);
         return 1.0 / (2 * kPi * R * C);
     }
-    // triangle (0 … 1) -> VGS
-    static double vgsFromLfo (double t01) { return VgsTop + (VgsBottom - VgsTop) * t01; }
+    // triangle (0 … 1) -> VGS (swing 0 = SCRIPT, 1 = BLOCK ; valeurs intermediaires pendant le fondu du voicing)
+    static double vgsFromLfo (double t01, double swing01 = 0.0)
+    {
+        const double k = 1.0 + (kBlockSwing - 1.0) * swing01;
+        return kVgsMid + kVgsHalf * k * (2.0 * t01 - 1.0);
+    }
 
     void process (float* const* io, int nCh, int n, const Settings& st)
     {
@@ -158,44 +168,55 @@ public:
         for (int i = 0; i < n; ++i)
         {
             hz = targetHz + (hz - targetHz) * hCoef;
-            fbAmt = fbTarget + (fbAmt - fbTarget) * fbCoef;
+            fbAmt = fbTarget + (fbAmt - fbTarget) * fbCoef;            // sert aussi de fondu SCRIPT <-> BLOCK
             drift += (rnd() * 2.0 - 1.0) * 0.0004; drift *= 0.9995;
-            // triangle légèrement asymétrique (seuils du trigger de Schmitt)
             phase += hz * (1.0 + drift * 0.02) / fs;
             if (phase >= 1.0) phase -= 1.0;
-            const double triL = st.lfoHold >= 0.0 ? st.lfoHold : tri (phase);
-            const double triR = st.lfoHold >= 0.0 ? st.lfoHold : (st.stereoSpread ? tri (std::fmod (phase + 0.5, 1.0)) : triL);
+            const double round = kRoundScript + (kRoundBlock - kRoundScript) * fbAmt;
+            const double triL = st.lfoHold >= 0.0 ? st.lfoHold : tri (phase, round);
+            const double triR = st.lfoHold >= 0.0 ? st.lfoHold : (st.stereoSpread ? tri (std::fmod (phase + 0.5, 1.0), round) : triL);
             lfoVis = triL;
 
             if (mix < mixTarget) mix = std::min (mixTarget, mix + mixStep);
             else if (mix > mixTarget) mix = std::max (mixTarget, mix - mixStep);
+            const double outGain = kGainScript + (kGainBlock - kGainScript) * fbAmt;
+            const double kf = kFbSign * fbAmt * (10.0e3 / Rf);         // R28 sur l'entree inverseuse de la 2e cellule
 
             for (int c = 0; c < nCh && c < 2; ++c)
             {
                 auto& ch = chans[c];
-                const double vgs = vgsFromLfo (c == 0 ? triL : triR);
-                double g[4];
+                const double vgs = vgsFromLfo (c == 0 ? triL : triR, fbAmt);
+                double G[4];
                 for (int k = 0; k < 4; ++k)
                 {
-                    const double r = fets[k].rds (vgs);
-                    const double R = r * Rpar / (r + Rpar);
+                    // JFET en region ohmique : la conductance depend aussi de VDS (Id = K[2(VGS-VP)VDS - VDS^2]),
+                    // d'ou la legere distorsion "vivante" du circuit quand le niveau monte
+                    const double u = fets[k].onFactor (vgs);
+                    const double ov = -fets[k].vp * u;                  // VGS - VP (V)
+                    const double m = std::clamp (1.0 - ch.ap[k].vds * kVolt / (2.0 * std::max (ov, 0.05)), 0.35, 1.65);
+                    const double gj = m / fets[k].rds (vgs);
+                    const double R = 1.0 / (gj + 1.0 / Rpar);
                     const double fc = 1.0 / (2 * kPi * R * C);
-                    g[k] = std::tan (std::min (kPi * fc / fs, gMaxArg));
+                    const double g = std::tan (std::min (kPi * fc / fs, gMaxArg));
+                    G[k] = g / (1.0 + g);
                 }
-                if (c == 0) fcVis = 1.0 / (2 * kPi * C * (fets[0].rds (vgs) * Rpar / (fets[0].rds (vgs) + Rpar)));
+                if (c == 0) fcVis = cutoffHz (0, vgs);
 
                 const double x = io[c][i];
                 const double dry = ch.hpIn.process (x);
-                double y = ch.ap[0].process (dry, g[0]);
-                y = opamp (y);
-                // R28 (24k) : la sortie revient sur l'entrée inverseuse de la 2e cellule (10k / 24k)
-                y = ch.ap[1].process (y, g[1]) + kFbSign * fbAmt * (10.0e3 / Rf) * ch.fb;
-                y = opamp (y);
-                y = opamp (ch.ap[2].process (y, g[2]));
-                y = opamp (ch.ap[3].process (y, g[3]));
+                // boucle de R28 resolue sans retard (y4 = A * y4 + B) : resonance identique a toutes les frequences d'echantillonnage
+                double a1, b1, a2, b2, a3, b3, a4, b4;
+                ch.ap[0].affine (G[0], a1, b1); ch.ap[1].affine (G[1], a2, b2);
+                ch.ap[2].affine (G[2], a3, b3); ch.ap[3].affine (G[3], a4, b4);
+                const double y1lin = a1 * dry + b1;
+                const double y2open = a2 * y1lin + b2;
+                const double y4 = (a4 * (a3 * y2open + b3) + b4) / (1.0 - a4 * a3 * kf);
+                double y = opamp (ch.ap[0].process (dry, G[0]));
+                y = opamp (ch.ap[1].process (y, G[1]) + kf * y4);
+                y = opamp (ch.ap[2].process (y, G[2]));
+                y = opamp (ch.ap[3].process (y, G[3]));
                 const double m = 0.5 * (dry + y);                         // R8 = R16 : 50 / 50
-                ch.fb = y;                                               // R28 prise en sortie de la 4e cellule
-                double out = ch.hpOut.process (m) * (st.block ? kGainBlock : kGainScript);
+                double out = ch.hpOut.process (m) * outGain;
                 io[c][i] = (float) (x + (out - x) * mix);
             }
         }
@@ -209,19 +230,28 @@ public:
 
     static constexpr double kGainScript = 1.38, kGainBlock = 1.40;
     static constexpr double kFbSign = -1.0;
+    static constexpr double kRoundScript = 0.08, kRoundBlock = 0.015;
 
 private:
     struct Channel
     {
         OnePoleHP hpIn, hpOut;
         AllpassStage ap[4];
-        double fb = 0;
     };
 
-    static inline double tri (double ph)       // 0 … 1, montée 48 % / descente 52 %
+    // triangle 0 … 1 (montee 48 % / descente 52 %, seuils du trigger de Schmitt) ; sommets arrondis sur la
+    // largeur "round" (en fraction de la course) : SCRIPT (ampli-op lents) = demi-tour plus doux, BLOCK = net
+    static inline double tri (double ph, double round = 0.0)
     {
         constexpr double up = 0.48;
-        return ph < up ? ph / up : 1.0 - (ph - up) / (1.0 - up);
+        double t = ph < up ? ph / up : 1.0 - (ph - up) / (1.0 - up);
+        if (round > 1.0e-4)
+        {
+            if (t < round)            t = 0.5 * round + 0.5 * t * t / round;
+            else if (t > 1.0 - round) { const double d = 1.0 - t; t = 1.0 - (0.5 * round + 0.5 * d * d / round); }
+            t = (t - 0.5 * round) / (1.0 - round);
+        }
+        return t;
     }
     static inline double opamp (double x)     // TL062 : saturation douce bien au-dessus du niveau guitare
     {

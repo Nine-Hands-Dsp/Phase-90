@@ -19,6 +19,28 @@ namespace
 
 static Image png (const void* d, int n) { return ImageCache::getFromMemory (d, n); }
 
+// Reduction de qualite : par moities successives (jamais plus de 2x d'un coup), puis a la taille exacte.
+// Le rendu logiciel de JUCE ne fait qu'un bilineaire : une image reduite de plus de 2x au dessin a des bords en escalier.
+static Image fitImage (const Image& src, int w, int h)
+{
+    if (src.isNull() || w <= 0 || h <= 0) return {};
+    Image cur = src;
+    while (cur.getWidth() / 2 >= w && cur.getHeight() / 2 >= h)
+    {
+        Image half (Image::ARGB, jmax (1, cur.getWidth() / 2), jmax (1, cur.getHeight() / 2), true);
+        Graphics g (half);
+        g.setImageResamplingQuality (Graphics::highResamplingQuality);
+        g.drawImage (cur, half.getBounds().toFloat());
+        cur = half;
+    }
+    if (cur.getWidth() == w && cur.getHeight() == h) return cur;
+    Image out (Image::ARGB, w, h, true);
+    Graphics g (out);
+    g.setImageResamplingQuality (Graphics::highResamplingQuality);
+    g.drawImage (cur, out.getBounds().toFloat());
+    return out;
+}
+
 //==============================================================================
 Phase90Editor::Phase90Editor (Phase90Processor& p)
     : AudioProcessorEditor (p), proc (p)
@@ -40,7 +62,7 @@ Phase90Editor::Phase90Editor (Phase90Processor& p)
     buildPrint();
     glow = (float) NineHandsGlow::percent (JucePlugin_Name) / 100.0f;
 
-    // potard SPEED : calques qui tournent ensemble avec flou de mouvement (lumiere en haut a gauche a 45 deg)
+    // potard SPEED : calques qui tournent ensemble, nets (sans flou de mouvement), lumiere en haut a gauche a 45 deg
     {
         nh::Knob::Layers L;
         L.shadow    = png (BinaryData::knob_shadow_png, BinaryData::knob_shadow_pngSize);
@@ -109,7 +131,9 @@ void Phase90Editor::visibilityChanged()      { useSoftwareRenderer(); if (isShow
 float Phase90Editor::physicalScale() const
 {
     if (forcedScale > 0.0f) return forcedScale;
-    return jlimit (1.0f, 4.0f, (float) Component::getApproximateScaleFactorForComponent (this));
+    // getApproximateScaleFactorForComponent peut renvoyer 1 sous Windows a 125 / 150 % : on garde aussi
+    // l'echelle reellement vue par paint()
+    return jlimit (1.0f, 4.0f, jmax ((float) Component::getApproximateScaleFactorForComponent (this), paintScale));
 }
 
 void Phase90Editor::askRepaint (Rectangle<float> u)
@@ -141,7 +165,17 @@ void Phase90Editor::rebuildCaches (float sc)
     if (w == cacheW && h == cacheH && std::abs (sc - cacheScale) < 0.01f && bgScaled.isValid()) return;
     cacheW = w; cacheH = h; cacheScale = sc;
     const int pw = roundToInt ((float) w * sc), ph = roundToInt ((float) h * sc);
-    bgScaled = (pw >= background.getWidth()) ? background : background.rescaled (pw, ph, Graphics::highResamplingQuality);
+    bgScaled = (pw >= background.getWidth()) ? background : fitImage (background, pw, ph);
+    // calques lumineux : chacun a la taille physique de sa zone
+    const float ks = k() * sc;
+    auto fitTo = [ks] (const Image& im, Rectangle<float> r)
+    {
+        const int iw = roundToInt (r.getWidth() * ks), ih = roundToInt (r.getHeight() * ks);
+        return iw >= im.getWidth() ? im : fitImage (im, iw, ih);
+    };
+    sTicksCore = fitTo (ticksCore, layout::ticksCore); sTicksGlow = fitTo (ticksGlow, layout::ticksGlow);
+    sSyncCore  = fitTo (syncCore, layout::syncCore);   sSyncGlow  = fitTo (syncGlow, layout::syncGlow);
+    sFsRefl    = fitTo (fsRefl, layout::fsRefl);
     repaint();
 }
 
@@ -281,13 +315,13 @@ void Phase90Editor::timerCallback()
     {
         if (std::abs (sp - lastSpeed) > 1.0e-5f)
         {
-            flash (sd > 0 ? "Speed inactive  (" + speedText() + ")" : "Speed  " + speedText());
+            flash (sd > 0 ? "Speed Inactive  (" + speedText() + ")" : "Speed  " + speedText());
             proc.presetName = {};
         }
-        if (block != lastBlock) flash (block ? "Block  (R28 on)" : "Script '74  (R28 off)");
-        if (on != lastOn)       flash (on ? "Effect on" : "Bypass", 1.6);
-        if (sd != lastSync)     flash (sd > 0 ? "Tempo sync  " + speedText().fromFirstOccurrenceOf ("Sync ", false, false)
-                                              : "Tempo sync off  " + speedText());
+        if (block != lastBlock) flash (block ? "Block  (R28 On)" : "Script '74  (R28 Off)");
+        if (on != lastOn)       flash (on ? "Effect On" : "Bypass", 1.6);
+        if (sd != lastSync)     flash (sd > 0 ? "Tempo Sync  " + speedText().fromFirstOccurrenceOf ("Sync ", false, false)
+                                              : "Tempo Sync Off  " + speedText());
     }
     lastSpeed = sp; lastBlock = block; lastOn = on; lastSync = sd;
 
@@ -296,10 +330,8 @@ void Phase90Editor::timerCallback()
     if (const int learned = proc.lastLearned.exchange (-1); learned >= 0)
         flash (String (Phase90Processor::learnName (learned)) + " = CC " + String (proc.ccOf (learned).load()));
 
-    const float st = now < statusUntil ? 1.0f : 0.0f;
-    statusAlpha += (st - statusAlpha) * (st > statusAlpha ? 0.45f : 0.30f);      // ~120 ms a l'apparition, ~300 ms au retour
-    if (statusAlpha < 0.005f) statusAlpha = 0.0f;
-    if (statusAlpha > 0.995f) statusAlpha = 1.0f;
+    // ligne d'etat ou nom du preset, jamais les deux en meme temps (anti-scintillement) : bascule nette
+    statusAlpha = now < statusUntil ? 1.0f : 0.0f;
     presetText = presetLine();
 
     // ---- lumieres
@@ -349,6 +381,7 @@ void Phase90Editor::paint (Graphics& g)
 {
     lastPaintMs = Time::getMillisecondCounterHiRes();
     repaintAskedMs = 0.0;
+    paintScale = (float) g.getInternalContext().getPhysicalPixelScaleFactor();   // lecture seule : le timer reconstruit
     g.fillAll (Colour (0xff0e0e0f));          // derriere les jacks : le fond de l'image est transparent
     const Image& bg = bgScaled.isValid() ? bgScaled : background;
     g.setImageResamplingQuality (&bg == &background ? Graphics::highResamplingQuality : Graphics::lowResamplingQuality);
@@ -371,11 +404,12 @@ void Phase90Editor::drawLights (Graphics& g)
         g.setOpacity (jmin (1.0f, level)); g.drawImage (im, r);
         g.setOpacity (1.0f);
     };
-    layer (ticksGlow, layout::ticksGlow, tickLevel * glow);
-    layer (ticksCore, layout::ticksCore, tickLevel);
-    layer (syncGlow, layout::syncGlow, syncLevel * glow);
-    layer (syncCore, layout::syncCore, syncLevel);
-    layer (fsRefl, layout::fsRefl, footLevel * 0.5f);
+    auto pick = [] (const Image& scaled, const Image& full) -> const Image& { return scaled.isValid() ? scaled : full; };
+    layer (pick (sTicksGlow, ticksGlow), layout::ticksGlow, tickLevel * glow);
+    layer (pick (sTicksCore, ticksCore), layout::ticksCore, tickLevel);
+    layer (pick (sSyncGlow, syncGlow), layout::syncGlow, syncLevel * glow);
+    layer (pick (sSyncCore, syncCore), layout::syncCore, syncLevel);
+    layer (pick (sFsRefl, fsRefl), layout::fsRefl, footLevel * 0.5f);
 }
 
 void Phase90Editor::drawFootRing (Graphics& g)
@@ -448,11 +482,11 @@ void Phase90Editor::drawBar (Graphics& g)
     g.setFont (Font (FontOptions (mediumFace).withHeight (layout::presetFont)));
     if (statusAlpha > 0.0f)
     {
-        g.setColour (barInk.withAlpha (statusAlpha));
+        g.setColour (barInk);
         g.drawFittedText (statusText, r.reduced (r.getHeight() * 0.5f, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
+        return;
     }
-    const float a = 1.0f - statusAlpha;
-    if (a <= 0.0f) return;
+    const float a = 1.0f;
     auto arrow = [&] (Rectangle<float> ar, bool left, bool hot)
     {
         Path p; const auto c = ar.getCentre(); const float sz = 5.5f;
@@ -551,7 +585,7 @@ void Phase90Editor::stepPreset (int delta)
 
 void Phase90Editor::askUserPresetName (int slot)
 {
-    nameDialog = std::make_unique<AlertWindow> ("Save user preset " + String (slot), "Preset name:", MessageBoxIconType::NoIcon, this);
+    nameDialog = std::make_unique<AlertWindow> ("Save User Preset " + String (slot), "Preset name:", MessageBoxIconType::NoIcon, this);
     nameDialog->addTextEditor ("name", proc.presetName.isNotEmpty() ? proc.presetName : "User " + String (slot));
     if (auto* te = nameDialog->getTextEditor ("name")) te->setLookAndFeel (&menuLnf);   // clic droit : menu standard du plugin
     nameDialog->addButton ("Save", 1, KeyPress (KeyPress::returnKey));
@@ -574,7 +608,7 @@ void Phase90Editor::showPresetMenu()
     PopupMenu m;
     m.setLookAndFeel (&menuLnf);
     NineHandsMenu::addHeader (m, menuLnf.f, NineHandsMenu::icoPreset, menuAccent, "Presets", presetLine());
-    m.addSectionHeader ("Factory presets");
+    m.addSectionHeader ("Factory Presets");
     const auto& fp = Phase90Processor::factoryPresets();
     for (int i = 0; i < (int) fp.size(); ++i)
         m.addItem (100 + i, String (i + 1) + ". " + fp[(size_t) i].name, true, proc.presetName == fp[(size_t) i].name);
@@ -586,8 +620,8 @@ void Phase90Editor::showPresetMenu()
         load.addItem (200 + s, "User " + String (s) + (n.isNotEmpty() ? "  " + n : String ("  (empty)")), n.isNotEmpty());
         save.addItem (300 + s, "User " + String (s) + (n.isNotEmpty() ? "  " + n + "  (overwrite)" : String()));
     }
-    m.addSubMenu ("Load user preset", load);
-    m.addSubMenu ("Save user preset", save);
+    m.addSubMenu ("Load User Preset", load);
+    m.addSubMenu ("Save User Preset", save);
     m.showMenuAsync (PopupMenu::Options().withMousePosition(),          // toujours la ou l'on clique
         [safe = Component::SafePointer<Phase90Editor> (this)] (int r)
         {
@@ -611,7 +645,7 @@ PopupMenu Phase90Editor::buildContextMenu (int learnIdx)
     using namespace NineHandsMenu;
     PopupMenu menu;
     menu.setLookAndFeel (&menuLnf);
-    auto ccText = [this] (int i) { const int cc = proc.ccOf (i).load(); return cc >= 0 ? "CC " + String (cc) : String ("not assigned"); };
+    auto ccText = [this] (int i) { const int cc = proc.ccOf (i).load(); return cc >= 0 ? "CC " + String (cc) : String ("Not Assigned"); };
     const int lt = proc.learnTarget.load();
     if (learnIdx >= 0)
     {
@@ -621,7 +655,7 @@ PopupMenu Phase90Editor::buildContextMenu (int learnIdx)
         addHeader (menu, menuLnf.f, ico, menuAccent, name, "MIDI: " + ccText (learnIdx));
         menu.addItem (1000 + learnIdx, "MIDI Learn: " + name, true, lt == learnIdx);
         menu.addItem (1100 + learnIdx, "Clear MIDI: " + name, proc.ccOf (learnIdx).load() >= 0);
-        menu.addItem (1200, "Cancel MIDI learn", lt >= 0);
+        menu.addItem (1200, "Cancel MIDI Learn", lt >= 0);
         return menu;
     }
 
@@ -630,7 +664,7 @@ PopupMenu Phase90Editor::buildContextMenu (int learnIdx)
     const auto& fp = Phase90Processor::factoryPresets();
     for (int i = 0; i < (int) fp.size(); ++i)
         NineHandsMenu::addItem (factory, 100 + i, String (i + 1) + ". " + fp[(size_t) i].name, NineHandsMenu::icoDot, true, proc.presetName == fp[(size_t) i].name);
-    menu.addSubMenu ("Factory presets", factory);
+    menu.addSubMenu ("Factory Presets", factory);
     PopupMenu load, save;
     for (int s = 1; s <= 9; ++s)
     {
@@ -638,8 +672,8 @@ PopupMenu Phase90Editor::buildContextMenu (int learnIdx)
         load.addItem (200 + s, "User " + String (s) + (n.isNotEmpty() ? " : " + n : String ("  (empty)")), n.isNotEmpty());
         save.addItem (300 + s, "User " + String (s) + (n.isNotEmpty() ? " : " + n + "  (overwrite)" : String()));
     }
-    menu.addSubMenu ("Load user preset", load);
-    menu.addSubMenu ("Save user preset", save);
+    menu.addSubMenu ("Load User Preset", load);
+    menu.addSubMenu ("Save User Preset", save);
     menu.addSeparator();
 
     auto flag = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load() > 0.5f; };
@@ -647,12 +681,12 @@ PopupMenu Phase90Editor::buildContextMenu (int learnIdx)
     settings.addSectionHeader ("Sync");
     for (int i = 0; i < Phase90Processor::numSyncStates; ++i)
         syncM.addItem (530 + i, i == 0 ? String ("Off") : "Sync " + Phase90Processor::syncDivisionName (i), true, proc.syncState() == i);
-    settings.addSubMenu ("Tempo sync to host", syncM);
-    settings.addItem (502, "Stereo spread (right channel LFO inverted)", true, flag ("stereo"));
+    settings.addSubMenu ("Tempo Sync To Host", syncM);
+    settings.addItem (502, "Stereo Spread (Right Channel LFO Inverted)", true, flag ("stereo"));
+    settings.addItem (504, "Speed Ring Pulses With The LFO", true, flag ("ticklfo"));
     settings.addSectionHeader ("Voicing");
-    settings.addItem (504, "Speed ring pulses with the LFO", true, flag ("ticklfo"));
-    settings.addItem (520, "Script '74 (smooth)", true, ! proc.isBlock());
-    settings.addItem (521, "Block '77 (more mids)", true, proc.isBlock());
+    settings.addItem (520, "Script '74 (Smooth)", true, ! proc.isBlock());
+    settings.addItem (521, "Block '77 (More Mids)", true, proc.isBlock());
     menu.addSubMenu ("Settings", settings);
     menu.addSeparator();
 
@@ -661,14 +695,14 @@ PopupMenu Phase90Editor::buildContextMenu (int learnIdx)
     for (int i : { 1, 2, 3, 0 })
         NineHandsMenu::addItem (midi, 1000 + i, "Learn: " + String (Phase90Processor::learnName (i)) + " (" + ccText (i) + ")", i == 0 ? NineHandsMenu::icoSwitch : NineHandsMenu::icoMidi, true, lt == i);
     midi.addSeparator();
-    midi.addItem (1200, "Cancel MIDI learn", lt >= 0);
-    midi.addItem (1201, "Clear all MIDI assignments");
+    midi.addItem (1200, "Cancel MIDI Learn", lt >= 0);
+    midi.addItem (1201, "Clear All MIDI Assignments");
     menu.addSubMenu ("MIDI", midi);
     menu.addSeparator();
 
     const char* names[p9ui::numSizes] = { "60 %", "75 %", "100 %" };
-    menu.addSubMenu ("Plugin size", NineHandsWindow::sizeMenu (JucePlugin_Name, p9ui::numSizes, names, p9ui::sizeHeights, getHeight()));
-    menu.addSubMenu ("Glow intensity", NineHandsWindow::glowMenu (roundToInt (glow * 100.0f)));
+    menu.addSubMenu ("Plugin Size", NineHandsWindow::sizeMenu (JucePlugin_Name, p9ui::numSizes, names, p9ui::sizeHeights, getHeight()));
+    menu.addSubMenu ("Glow Intensity", NineHandsWindow::glowMenu (roundToInt (glow * 100.0f)));
     return menu;
 }
 
@@ -695,7 +729,7 @@ void Phase90Editor::showContextMenu (int learnIdx)
             else if (r > 300 && r < 400) ed.askUserPresetName (r - 300);
             else if (r == 520 || r == 521) { ed.setParam ("block", r == 521 ? 1.0f : 0.0f); pr.presetName = {}; }
             else if (r >= 530 && r < 530 + Phase90Processor::numSyncStates) { ed.setParam ("syncdiv", (float) (r - 530)); pr.presetName = {}; }
-            else if (r == 502) { toggleFlag ("stereo"); ed.flash (pr.apvts.getRawParameterValue ("stereo")->load() > 0.5f ? "Stereo spread" : "Mono (original)"); }
+            else if (r == 502) { toggleFlag ("stereo"); ed.flash (pr.apvts.getRawParameterValue ("stereo")->load() > 0.5f ? "Stereo Spread" : "Mono (Original)"); }
             else if (r == 504) toggleFlag ("ticklfo");
             else if (r == NineHandsWindow::idLatch || r == NineHandsWindow::idMomentary) ed.setParam ("ccmomentary", r == NineHandsWindow::idMomentary ? 1.0f : 0.0f);
             else if (r >= 1000 && r < 1000 + Phase90Processor::numLearn)
@@ -709,6 +743,6 @@ void Phase90Editor::showContextMenu (int learnIdx)
                 ed.flash (String (Phase90Processor::learnName (r - 1100)) + "  MIDI cleared");
             }
             else if (r == 1200) pr.learnTarget.store (-1);
-            else if (r == 1201) { pr.learnTarget.store (-1); pr.clearMidi(); ed.flash ("All MIDI cleared"); }
+            else if (r == 1201) { pr.learnTarget.store (-1); pr.clearMidi(); ed.flash ("All MIDI Cleared"); }
         });
 }

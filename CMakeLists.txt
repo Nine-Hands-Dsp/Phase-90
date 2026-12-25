@@ -4,21 +4,23 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "10.13" CACHE STRING "")
 
-project(Phase90 VERSION 2.2.2 LANGUAGES C CXX)
+project(Phase90 VERSION 2.3.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 option(PHASE90_STANDALONE "Compile aussi une application autonome (test sans DAW)" OFF)
 
-# Compilation locale avec un JUCE déjà présent :  cmake -B build -DJUCE_DIR=/chemin/vers/JUCE
+# JUCE 8.0.15 : -DJUCE_DIR=/chemin/vers/JUCE, ou un dossier JUCE/ a cote de ce fichier, sinon telechargement (archive zip, sans git)
+if(NOT DEFINED JUCE_DIR AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/JUCE/CMakeLists.txt")
+  set(JUCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/JUCE")
+endif()
 if(DEFINED JUCE_DIR)
   add_subdirectory(${JUCE_DIR} juce)
 else()
   include(FetchContent)
   FetchContent_Declare(JUCE
-    GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
-    GIT_TAG        8.0.15
-    GIT_SHALLOW    ON)
+    URL https://github.com/juce-framework/JUCE/archive/refs/tags/8.0.15.zip
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
   FetchContent_MakeAvailable(JUCE)
 endif()
 

@@ -1,5 +1,17 @@
 # Phase90 - historique des modifications
 
+## 2.3.0 (25 déc. 2026)
+- Son : les deux voicings se distinguent davantage. Block balaie plus large et plus agressif, Script garde un balayage plus resserré et des demi-tours plus doux en haut et en bas de la course.
+- Son : la résonance de Block est désormais identique quelle que soit la fréquence d'échantillonnage du projet (44,1 à 192 kHz).
+- Son : légère couleur du circuit qui augmente avec le niveau d'entrée ; le son reste propre à faible niveau.
+- Pédale d'expression sur SPEED : la course de la pédale est apprise automatiquement (0 et 100 % atteints même si la pédale ne va pas jusqu'aux butées), avec de petites zones mortes aux extrémités.
+- La vitesse affichée par le DAW pour SPEED correspond au voicing choisi (Script ou Block).
+- Potard SPEED net pendant la rotation (plus de flou de mouvement), tour du potard et lumières plus nets à toutes les tailles et sur les écrans haute résolution.
+- Ligne d'état : elle remplace le nom du preset d'un coup, sans fondu entre les deux textes.
+- Noms des réglages et des menus avec une majuscule à chaque mot ; l'option des graduations qui pulsent est rangée à part du voicing dans Settings.
+- Presets usine renommés : Slow Lead et Crunch Swirl.
+- Compilation locale : build_windows.bat et build_macos.sh (JUCE téléchargé sans git, ou dossier JUCE à côté du projet).
+
 ## 2.2.2 (20 déc. 2026)
 - Nom de fabricant « Nine Hands DSP » au lieu de « NINE HANDS | DSP » : REAPER range désormais le plugin dans le dossier « Nine Hands DSP » (il coupait l'ancien nom au « | » et affichait « NINE HANDS »). Les projets existants retrouvent le plugin normalement.
 

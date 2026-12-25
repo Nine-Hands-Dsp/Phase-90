@@ -10,10 +10,10 @@ const std::vector<FactoryPreset>& Phase90Processor::factoryPresets()
 {
     // vitesse du LFO en Hz (convertie en position du potard SPEED) / BLOCK (R28) ou SCRIPT
     static const std::vector<FactoryPreset> p {
-        { "Classic Block",    0.92, true,  0 },   // potard à midi, le Phase 90 actuel (M101)
+        { "Classic Block",    0.92, true,  0 },   // potard à midi, voicing actuel
         { "Script '74",       0.70, false, 0 },   // le son doux et rond des premiers modèles
-        { "Eruption",         0.28, false, 0 },   // balayage lent sur un son saturé
-        { "Brown Sound",      0.40, true,  0 },   // rythmique crunch, R28 pour le mordant
+        { "Slow Lead",        0.28, false, 0 },   // balayage lent sur un son saturé
+        { "Crunch Swirl",     0.40, true,  0 },   // rythmique crunch, R28 pour le mordant
         { "Slow Jet",         0.12, true,  0 },   // effet "avion" très lent
         { "Funk Rhythm",      2.20, true,  0 },   // rythmique funk en clean
         { "Fast Warble",      4.40, false, 0 },   // vitesse maxi Script
@@ -27,6 +27,9 @@ const std::vector<FactoryPreset>& Phase90Processor::factoryPresets()
 }
 
 //==============================================================================
+// voicing courant, pour afficher la vitesse du SPEED en Hz dans le DAW (le BLOCK va un peu plus vite)
+static std::atomic<bool> gBlockForDisplay { true };
+
 AudioProcessorValueTreeState::ParameterLayout Phase90Processor::createLayout()
 {
     std::vector<std::unique_ptr<RangedAudioParameter>> p;
@@ -34,17 +37,17 @@ AudioProcessorValueTreeState::ParameterLayout Phase90Processor::createLayout()
         NormalisableRange<float> (0.0f, 1.0f), 0.5f,
         AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int)
         {
-            return String (phase90::Engine::speedHz (v, true), 2) + " Hz";
+            return String (phase90::Engine::speedHz (v, gBlockForDisplay.load (std::memory_order_relaxed)), 2) + " Hz";
         })));
-    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "block", 1 }, "Voicing (Script / Block)", true,
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "block", 1 }, "Voicing - Script / Block", true,
         AudioParameterBoolAttributes().withStringFromValueFunction ([] (bool v, int) { return v ? String ("BLOCK") : String ("SCRIPT"); })));
-    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "on", 1 }, "Footswitch (On)", true));
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "syncdiv", 1 }, "Tempo sync (SYNC button)",
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "on", 1 }, "Effect On", true));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "syncdiv", 1 }, "Tempo Sync",
                                                           StringArray { "Off", "1/4", "1/8", "1/2" }, 0));
-    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "stereo", 1 }, "Stereo spread", false));
-    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "ticklfo", 1 }, "Speed ring follows LFO", true));
-    p.push_back (std::make_unique<AudioParameterInt>  (ParameterID { "midichan", 1 }, "MIDI channel (0 = omni)", 0, 16, 0));
-    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "ccmomentary", 1 }, "Footswitch CC momentary", false));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "stereo", 1 }, "Stereo Spread", false));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "ticklfo", 1 }, "Speed Ring Follows LFO", true));
+    p.push_back (std::make_unique<AudioParameterInt>  (ParameterID { "midichan", 1 }, "MIDI Channel", 0, 16, 0));
+    p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "ccmomentary", 1 }, "Footswitch CC Momentary", false));
     return { p.begin(), p.end() };
 }
 
@@ -93,7 +96,7 @@ double Phase90Processor::syncDivisionBeats (int i)
 }
 const char* Phase90Processor::learnName (int i)
 {
-    static const char* n[numLearn] = { "Bypass", "Speed", "Script/Block", "Sync button" };
+    static const char* n[numLearn] = { "Bypass", "Speed", "Script / Block", "Sync Button" };
     return n[jlimit (0, numLearn - 1, i)];
 }
 
@@ -123,6 +126,7 @@ void Phase90Processor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
             const int lt = learnTarget.load();
             if (lt >= 0)
             {
+                if (lt == 1) { speedCcMin = 127; speedCcMax = 0; }          // nouvelle pedale : course a reapprendre
                 (lt == 0 ? ccFoot : lt == 1 ? ccSpeed : lt == 2 ? ccVoice : ccSync).store (cc);
                 lastLearned.store (lt); learnTarget.store (-1);
                 continue;
@@ -135,7 +139,17 @@ void Phase90Processor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
                 else setParamFromAudio ("on", high ? 1.0f : 0.0f);
                 footCcWasHigh = high;
             }
-            if (cc == ccSpeed.load()) { setParamFromAudio ("speed", v / 127.0f); pendingPresetClear.store (true); }
+            if (cc == ccSpeed.load())
+            {
+                // pedale d'expression : course apprise automatiquement (0 et 100 % exacts meme si la pedale
+                // n'envoie que 2 a 116), petites zones mortes aux butees
+                if (v < speedCcMin) speedCcMin = v;
+                if (v > speedCcMax) speedCcMax = v;
+                float x = speedCcMax - speedCcMin >= 24 ? (float) (v - speedCcMin) / (float) (speedCcMax - speedCcMin) : v / 127.0f;
+                x = jlimit (0.0f, 1.0f, (x - 0.015f) / 0.97f);
+                setParamFromAudio ("speed", x);
+                pendingPresetClear.store (true);
+            }
             if (cc == ccVoice.load()) { setParamFromAudio ("block", v >= 64 ? 1.0f : 0.0f); pendingPresetClear.store (true); }
             if (cc == ccSync.load())                             // chaque appui = état suivant (comme un clic)
             {
@@ -162,6 +176,7 @@ void Phase90Processor::processBlock (AudioBuffer<float>& buffer, MidiBuffer& mid
     phase90::Engine::Settings st;
     st.speed = getSpeed();
     st.block = isBlock();
+    gBlockForDisplay.store (st.block, std::memory_order_relaxed);
     st.on = isOn();
     st.stereoSpread = rStereo->load (std::memory_order_relaxed) > 0.5f;
     if (const int sd = syncState(); sd > 0)

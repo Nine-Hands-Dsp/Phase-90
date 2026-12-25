@@ -108,6 +108,7 @@ private:
     std::atomic<int> pendingSyncStep { 0 }, pendingProgram { -1 };
     std::atomic<bool> pendingPresetClear { false };   // un CC a modifié le réglage : le nom de preset s'efface
     bool footCcWasHigh = false, syncCcWasHigh = false;
+    int speedCcMin = 127, speedCcMax = 0;      // course de la pedale d'expression (apprise)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Phase90Processor)
 };

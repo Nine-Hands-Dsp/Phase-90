@@ -46,6 +46,29 @@ static double gainAt (double f, double hold, bool block, double fs = 48000)
     return 10 * std::log10 (so / si);
 }
 
+// gain (dB) a 44,1 / 192 kHz pour verifier que la resonance de R28 ne depend pas de la frequence d'echantillonnage
+static double gainAtFs (double f, double hold, bool block, double fs) { return gainAt (f, hold, block, fs); }
+
+// distorsion harmonique (THD %) d'un sinus, LFO fige
+static double thdAt (double amp, double f, double hold, bool block)
+{
+    const double fs = 48000; const int N = 48000;
+    Engine e; e.prepare (fs, 256); Engine::Settings st; st.lfoHold = hold; st.block = block;
+    std::vector<float> out; out.reserve ((size_t) N * 2);
+    double ph = 0;
+    std::vector<float> l (256), r (256);
+    for (int b = 0; b < 2 * N / 256; ++b)
+    {
+        for (int i = 0; i < 256; ++i) { l[(size_t) i] = r[(size_t) i] = (float) (amp * std::sin (ph)); ph += 2 * kPi * f / fs; }
+        float* io[2] { l.data(), r.data() }; e.process (io, 2, 256, st);
+        for (int i = 0; i < 256; ++i) out.push_back (l[(size_t) i]);
+    }
+    auto bin = [&] (double fr) { double re = 0, im = 0; for (int i = N; i < 2 * N; ++i) { re += out[(size_t) i] * std::cos (2 * kPi * fr * i / fs); im += out[(size_t) i] * std::sin (2 * kPi * fr * i / fs); } return std::hypot (re, im); };
+    const double h1 = bin (f); double hs = 0;
+    for (int k = 2; k <= 6; ++k) { const double hk = bin (f * k); hs += hk * hk; }
+    return 100.0 * std::sqrt (hs) / h1;
+}
+
 static double findNotch (double lo, double hi, double hold, bool block)
 {
     double best = 1e9, bf = lo;
@@ -107,6 +130,25 @@ int main()
         for (double f = 100; f < 8000; f *= 1.06) { maxS = std::max (maxS, gainAt (f, 0.75, false)); maxB = std::max (maxB, gainAt (f, 0.75, true)); }
         std::printf ("  pic de réponse : SCRIPT %.2f dB | BLOCK %.2f dB\n", maxS, maxB);
         CHECK (maxB > maxS + 1.0, "BLOCK : résonance plus marquée (bosse de médiums)");
+    }
+
+    std::printf ("\n[Voicings]\n");
+    {
+        Engine e; e.prepare (48000, 1);
+        const double topS = e.cutoffHz (0, Engine::vgsFromLfo (0, 0)), botS = e.cutoffHz (0, Engine::vgsFromLfo (1, 0));
+        const double topB = e.cutoffHz (0, Engine::vgsFromLfo (0, 1)), botB = e.cutoffHz (0, Engine::vgsFromLfo (1, 1));
+        std::printf ("  fc SCRIPT %.0f -> %.0f Hz | BLOCK %.0f -> %.0f Hz\n", topS, botS, topB, botB);
+        CHECK (topB > topS * 1.15 && botB <= botS * 1.001, "BLOCK : balayage plus large (pont 2,1M / 750k)");
+        const double p44 = gainAtFs (700, 0.6, true, 44100), p192 = gainAtFs (700, 0.6, true, 192000);
+        std::printf ("  BLOCK a 700 Hz : %.2f dB a 44,1 kHz | %.2f dB a 192 kHz\n", p44, p192);
+        CHECK (std::abs (p44 - p192) < 0.35, "R28 : meme reponse a 44,1 et 192 kHz (boucle sans retard)");
+        for (bool block : { false, true })
+        {
+            const double tLo = thdAt (0.01, 330, 0.5, block), tMid = thdAt (0.25, 330, 0.5, block);
+            std::printf ("  %s THD 330 Hz : %.3f %% a -40 dBFS | %.3f %% a -12 dBFS\n", block ? "BLOCK " : "SCRIPT", tLo, tMid);
+            CHECK (tLo < 0.05, "%s : propre a faible niveau", block ? "BLOCK" : "SCRIPT");
+            CHECK (tMid > tLo * 4.0 && tMid < 1.0, "%s : legere couleur des JFET qui monte avec le niveau", block ? "BLOCK" : "SCRIPT");
+        }
     }
 
     std::printf ("\n[Audio]\n");
