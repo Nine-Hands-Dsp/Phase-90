@@ -10,6 +10,7 @@
 - Ligne d'état : elle remplace le nom du preset d'un coup, sans fondu entre les deux textes.
 - Noms des réglages et des menus avec une majuscule à chaque mot ; l'option des graduations qui pulsent est rangée à part du voicing dans Settings.
 - Presets usine renommés : Slow Lead et Crunch Swirl.
+- Menus : « (Default) », « (Empty) », « (Overwrite) » et « Default Size » avec majuscules.
 - Compilation locale : build_windows.bat et build_macos.sh (JUCE téléchargé sans git, ou dossier JUCE à côté du projet).
 
 ## 2.2.2 (20 déc. 2026)

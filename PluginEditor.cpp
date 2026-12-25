@@ -585,7 +585,7 @@ void Phase90Editor::stepPreset (int delta)
 
 void Phase90Editor::askUserPresetName (int slot)
 {
-    nameDialog = std::make_unique<AlertWindow> ("Save User Preset " + String (slot), "Preset name:", MessageBoxIconType::NoIcon, this);
+    nameDialog = std::make_unique<AlertWindow> ("Save User Preset " + String (slot), "Preset Name:", MessageBoxIconType::NoIcon, this);
     nameDialog->addTextEditor ("name", proc.presetName.isNotEmpty() ? proc.presetName : "User " + String (slot));
     if (auto* te = nameDialog->getTextEditor ("name")) te->setLookAndFeel (&menuLnf);   // clic droit : menu standard du plugin
     nameDialog->addButton ("Save", 1, KeyPress (KeyPress::returnKey));
@@ -617,8 +617,8 @@ void Phase90Editor::showPresetMenu()
     for (int s = 1; s <= 9; ++s)
     {
         const auto n = proc.userPresetName (s);
-        load.addItem (200 + s, "User " + String (s) + (n.isNotEmpty() ? "  " + n : String ("  (empty)")), n.isNotEmpty());
-        save.addItem (300 + s, "User " + String (s) + (n.isNotEmpty() ? "  " + n + "  (overwrite)" : String()));
+        load.addItem (200 + s, "User " + String (s) + (n.isNotEmpty() ? "  " + n : String ("  (Empty)")), n.isNotEmpty());
+        save.addItem (300 + s, "User " + String (s) + (n.isNotEmpty() ? "  " + n + "  (Overwrite)" : String()));
     }
     m.addSubMenu ("Load User Preset", load);
     m.addSubMenu ("Save User Preset", save);
@@ -669,8 +669,8 @@ PopupMenu Phase90Editor::buildContextMenu (int learnIdx)
     for (int s = 1; s <= 9; ++s)
     {
         const auto n = proc.userPresetName (s);
-        load.addItem (200 + s, "User " + String (s) + (n.isNotEmpty() ? " : " + n : String ("  (empty)")), n.isNotEmpty());
-        save.addItem (300 + s, "User " + String (s) + (n.isNotEmpty() ? " : " + n + "  (overwrite)" : String()));
+        load.addItem (200 + s, "User " + String (s) + (n.isNotEmpty() ? " : " + n : String ("  (Empty)")), n.isNotEmpty());
+        save.addItem (300 + s, "User " + String (s) + (n.isNotEmpty() ? " : " + n + "  (Overwrite)" : String()));
     }
     menu.addSubMenu ("Load User Preset", load);
     menu.addSubMenu ("Save User Preset", save);

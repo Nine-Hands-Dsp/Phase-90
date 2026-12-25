@@ -50,7 +50,7 @@ int main (int argc, char** argv)
     const float ex = 1800.0f / (float) ed->getHeight();
     state (0, true, 0, 100, {});                             save ("p9_exact_on", ex);
     state (1, false, 0, 100, {});                            save ("p9_exact_bypass", ex);
-    state (0, true, 1, 100, "Tempo sync  1/4 @ 120 BPM");    save ("p9_exact_sync", ex);
+    state (0, true, 1, 100, "Tempo Sync  1/4 @ 120 BPM");    save ("p9_exact_sync", ex);
     state (0, true, 0, 100, "Speed  0.92 Hz");               save ("p9_exact_status", ex);
     state (0, true, 0, 25, {});                              save ("p9_glow_25", ex);
     state (0, true, 0, 50, {});                              save ("p9_glow_50", ex);
@@ -93,22 +93,22 @@ int main (int argc, char** argv)
             FileOutputStream os (f); PNGImageFormat().writeImageToStream (img, os);
             std::printf ("%s\n", f.getFullPathName().toRawUTF8());
         };
-        render ("p9_menu", "Phase 90", "Phaser  v2.0.0", NineHandsMenu::icoPedal,
-                { { "Plugin size", false, true }, { "Glow (halo of the lights)", false, true }, { "", true },
-                  { "Factory presets", false, true }, { "Load user preset", false, true }, { "Save user preset", false, true }, { "", true },
+        render ("p9_menu", "Phase 90", "Phaser  v" JucePlugin_VersionString, NineHandsMenu::icoPedal,
+                { { "Plugin Size", false, true }, { "Glow Intensity", false, true }, { "", true },
+                  { "Factory Presets", false, true }, { "Load User Preset", false, true }, { "Save User Preset", false, true }, { "", true },
                   { "Settings", false, true }, { "MIDI", false, true }, { "", true },
-                  { "Phase 90 v2.0.0  NINE HANDS | DSP", false, false, false, false } }, 1);
+                  { "Phase 90 v" JucePlugin_VersionString "  NINE HANDS | DSP", false, false, false, false } }, 1);
         render ("p9_menu_settings", "Settings", "Phase 90", NineHandsMenu::icoSettings,
-                { { "Voicing: Script '74 (no R28, smooth)" }, { "Voicing: Block '77 (R28, more mids)", false, false, true }, { "", true },
-                  { "Tempo sync (120.0 BPM)", false, true }, { "Stereo spread (right channel LFO inverted)" },
-                  { "Speed ring pulses with the LFO", false, false, true } }, 3);
+                { { "Tempo Sync To Host", false, true }, { "Stereo Spread (Right Channel LFO Inverted)" },
+                  { "Speed Ring Pulses With The LFO", false, false, true }, { "", true },
+                  { "Script '74 (Smooth)" }, { "Block '77 (More Mids)", false, false, true } }, 4);
         std::vector<It> g;
         for (int pc : { 25, 50, 75, 100 })
-            g.push_back ({ "Glow " + String (pc) + " %" + (pc == 100 ? "  (default)" : ""), false, false, pc == 100 });
-        render ("p9_menu_glow", "Glow", "Halo of the lights", NineHandsMenu::icoGlow, g, 1);
-        render ("p9_menu_knob", "Speed", "MIDI: not assigned", NineHandsMenu::icoKnob,
+            g.push_back ({ "Glow " + String (pc) + " %" + (pc == 100 ? "  (Default)" : ""), false, false, pc == 100 });
+        render ("p9_menu_glow", "Glow", "Halo Of The Lights", NineHandsMenu::icoGlow, g, 1);
+        render ("p9_menu_knob", "Speed", "MIDI: Not Assigned", NineHandsMenu::icoKnob,
                 { { "MIDI Learn: Speed" }, { "Clear MIDI: Speed", false, false, false, false }, { "", true },
-                  { "Plugin size", false, true }, { "Glow (halo of the lights)", false, true } }, 0);
+                  { "Plugin Size", false, true }, { "Glow Intensity", false, true } }, 0);
     }
     ed.reset();
     return 0;

@@ -37,11 +37,11 @@ namespace NineHandsWindow
         PopupMenu sizes, defSizes;
         for (int i = 0; i < numSizes; ++i)
         {
-            sizes.addItem (idSize + i, String (names[i]) + (i == def ? "  (default)" : ""), true, std::abs (currentHeight - heights[i]) <= 2);
+            sizes.addItem (idSize + i, String (names[i]) + (i == def ? "  (Default)" : ""), true, std::abs (currentHeight - heights[i]) <= 2);
             defSizes.addItem (idDefault + i, names[i], true, i == def);
         }
         sizes.addSeparator();
-        sizes.addSubMenu ("Default size", defSizes);
+        sizes.addSubMenu ("Default Size", defSizes);
         return sizes;
     }
 
@@ -66,7 +66,7 @@ namespace NineHandsWindow
         for (int i = 0; i < NineHandsGlow::numSteps; ++i)
         {
             const int v = NineHandsGlow::steps[i];
-            NineHandsMenu::addItem (g, idGlow + i, String (v) + " %" + (v == 100 ? "  (default)" : ""), NineHandsMenu::icoGlow, true, glowPc == v);
+            NineHandsMenu::addItem (g, idGlow + i, String (v) + " %" + (v == 100 ? "  (Default)" : ""), NineHandsMenu::icoGlow, true, glowPc == v);
         }
         return g;
     }
