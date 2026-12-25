@@ -2,6 +2,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "Phase90Engine.h"
 #include "NineHandsPresets.h"
+#include "NineHandsSize.h"
 
 namespace p9ui
 {
@@ -67,7 +68,7 @@ public:
     NineHandsPresets::Library presets { JucePlugin_Name, [this] (juce::XmlElement& x) { writePreset (x); }, [this] (const juce::XmlElement& x) { readPreset (x); },
                                         [this] { currentPreset = NineHandsPresets::userIndex; ++presetCounter; }, [] (NineHandsPresets::Library& l) { l.importSlots (l.appData().getChildFile ("Phase 90").getChildFile ("user_presets.xml")); } };
     std::atomic<int> lastLearned { -1 };      // pour l'affichage
-    std::atomic<int> uiSizeIdx { -1 };   // taille choisie au menu de cette instance (0..2), -1 = taille par defaut choisie
+    NineHandsSize::OwnSize ownSize;          // taille choisie pour cette fenêtre, enregistrée avec le projet
 
     // ----- infos pour l'interface
     std::atomic<float> lfoVisual { 0.5f }, sweepVisual { 1000.0f };
