@@ -1,5 +1,4 @@
 #include "PluginProcessor.h"
-#include "NineHandsFolder.h"
 #include "PluginEditor.h"
 #include <cstring>
 
@@ -57,7 +56,6 @@ Phase90Processor::Phase90Processor()
                         .withOutput ("Output", AudioChannelSet::stereo(), true)),
       apvts (*this, nullptr, "Phase90State", createLayout())
 {
-    presetName = factoryPresets()[0].name;
     rSpeed = apvts.getRawParameterValue ("speed");
     rBlock = apvts.getRawParameterValue ("block");
     rOn = apvts.getRawParameterValue ("on");
@@ -234,7 +232,7 @@ float Phase90Processor::queuedOrCurrent (const char* id, std::atomic<float>* cur
 
 void Phase90Processor::timerCallback()
 {
-    if (pendingPresetClear.exchange (false)) presetName = {};
+    if (pendingPresetClear.exchange (false)) currentPreset = NineHandsPresets::editedIndex;
     for (int i = 0; i < numQueued; ++i)
         if (pendingSet[i].exchange (false, std::memory_order_acquire))
             setParam (queuedId (i), pendingValue[i].load (std::memory_order_relaxed));
@@ -258,71 +256,31 @@ void Phase90Processor::setCurrentProgram (int i)
     if (! isPositiveAndBelow (i, (int) factoryPresets().size())) return;
     currentProgram = i;
     const auto& p = factoryPresets()[(size_t) i];
-    applyPreset ((float) phase90::Engine::posForHz (p.hz, p.block), p.block, p.sync, p.name);
+    applyPreset ((float) phase90::Engine::posForHz (p.hz, p.block), p.block, p.sync);
+    currentPreset = i;
+    presets.noteFactory (i);
+    presetCounter.fetch_add (1);
 }
 
-void Phase90Processor::applyPreset (float speed, bool block, int sync, const String& name)
+void Phase90Processor::applyPreset (float speed, bool block, int sync)
 {
     setParam ("speed", speed);
     setParam ("block", block ? 1.0f : 0.0f);
     setParam ("syncdiv", (float) jlimit (0, numSyncStates - 1, sync));
     setParam ("on", 1.0f);
-    presetName = name;
-    presetCounter.fetch_add (1);
 }
 
 //==============================================================================
-File Phase90Processor::userPresetFile()
+void Phase90Processor::readPreset (const juce::XmlElement& x)
 {
-    return File::getSpecialLocation (File::userApplicationDataDirectory)
-             .getChildFile (nhd::folderName()).getChildFile ("Phase 90").getChildFile ("user_presets.xml");
+    applyPreset ((float) x.getDoubleAttribute ("speed", 0.5), x.getBoolAttribute ("block", true), x.getIntAttribute ("sync", 0));
 }
 
-static std::unique_ptr<XmlElement> readUserPresets()
+void Phase90Processor::writePreset (juce::XmlElement& x) const
 {
-    auto f = Phase90Processor::userPresetFile();
-    if (f.existsAsFile())
-        if (auto x = parseXML (f)) if (x->hasTagName ("Phase90UserPresets")) return x;
-    return std::make_unique<XmlElement> ("Phase90UserPresets");
-}
-
-String Phase90Processor::userPresetName (int slot) const
-{
-    auto x = readUserPresets();
-    for (auto* e : x->getChildIterator())
-        if (e->getIntAttribute ("slot") == slot) return e->getStringAttribute ("name", "User " + String (slot));
-    return {};
-}
-
-bool Phase90Processor::loadUserPreset (int slot)
-{
-    auto x = readUserPresets();
-    for (auto* e : x->getChildIterator())
-        if (e->getIntAttribute ("slot") == slot)
-        {
-            applyPreset ((float) e->getDoubleAttribute ("speed", 0.5), e->getBoolAttribute ("block", true),
-                         e->getIntAttribute ("sync", 0), e->getStringAttribute ("name", "User " + String (slot)));
-            return true;
-        }
-    return false;
-}
-
-void Phase90Processor::saveUserPreset (int slot, const String& name)
-{
-    auto x = readUserPresets();
-    for (int i = x->getNumChildElements(); --i >= 0;)
-        if (x->getChildElement (i)->getIntAttribute ("slot") == slot) x->removeChildElement (x->getChildElement (i), true);
-    auto* e = x->createNewChildElement ("Preset");
-    e->setAttribute ("slot", slot);
-    e->setAttribute ("name", name);
-    e->setAttribute ("speed", (double) getSpeed());
-    e->setAttribute ("block", isBlock());
-    e->setAttribute ("sync", syncState());
-    auto f = userPresetFile();
-    f.getParentDirectory().createDirectory();
-    x->writeTo (f);
-    presetName = name;
-    presetCounter.fetch_add (1);
+    x.setAttribute ("speed", (double) getSpeed());
+    x.setAttribute ("block", isBlock());
+    x.setAttribute ("sync", syncState());
 }
 
 //==============================================================================
@@ -334,8 +292,8 @@ void Phase90Processor::getStateInformation (MemoryBlock& dest)
     xml->setAttribute ("ccSpeed", ccSpeed.load());
     xml->setAttribute ("ccVoice", ccVoice.load());
     xml->setAttribute ("ccSync", ccSync.load());
-    xml->setAttribute ("uiSize", uiSizeIdx.load());
-    xml->setAttribute ("presetName", presetName);
+    xml->setAttribute ("currentPreset", currentPreset.load());
+    presets.store (*xml);
     xml->setAttribute ("program", currentProgram);
     copyXmlToBinary (*xml, dest);
 }
@@ -354,18 +312,10 @@ void Phase90Processor::setStateInformation (const void* data, int size)
             if (xml->getIntAttribute ("ccFoot", 80) == 80 && xml->getIntAttribute ("ccSpeed", 81) == 81
                 && xml->getIntAttribute ("ccVoice", 82) == 82 && xml->getIntAttribute ("ccSync", 83) == 83)
             { ccFoot = -1; ccSpeed = -1; ccVoice = -1; ccSync = -1; }
-            {
-                const int uh = xml->getIntAttribute ("uiHeight", 0);   // 0 = aucune taille sauvegardée pour cette instance
-                uiHeight = uh > 0 ? jlimit (p9ui::heightDefault, p9ui::heightMax, uh) : 0;
-                // taille du menu (v2.1.0) ; ancien projet : sa hauteur enregistree si c'est une des trois tailles du menu
-                int idx = -1;
-                for (int i = 0; i < p9ui::numSizes; ++i) if (uh > 0 && std::abs (uh - p9ui::sizeHeights[i]) <= 2) idx = i;
-                uiSizeIdx = jlimit (-1, 2, xml->getIntAttribute ("uiSize", idx));
-                uiSizeIdx = -1;   // NINEHANDS_SIZE_SESSION : la fenetre rouvre a la taille par defaut du plugin (taille de l'instance gardee pendant la session seulement)
-            }
-            presetName = xml->getStringAttribute ("presetName");
+            currentPreset = presets.restoreNamed (*xml, xml->getStringAttribute ("presetName"), (int) factoryPresets().size(), [] (int i) { return factoryPresets()[(size_t) i].name; });
             currentProgram = xml->getIntAttribute ("program", 0);
             apvts.replaceState (ValueTree::fromXml (*xml));
+            presetCounter.fetch_add (1);
         }
     }
 }

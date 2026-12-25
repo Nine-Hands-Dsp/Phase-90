@@ -64,7 +64,6 @@ private:
     juce::String presetLine() const;
     void stepPreset (int delta);
     void showPresetMenu();
-    void askUserPresetName (int slot);
     void buildPrint();
 
     void drawLights (juce::Graphics&);
@@ -75,6 +74,8 @@ private:
     Phase90Processor& proc;
     NineHandsMenu::MenuLnf menuLnf;
     NineHandsWindow::HostLock hostLock;    // fenetre du DAW : jamais sous 60 %, jamais au-dela de 150 %
+    NineHandsWindow::SizeKeeper sizeKeeper;
+    NineHandsPresets::Menus userPresets { proc.presets, *this, [this] (const juce::String& s) { flash (s); lastPresetCounter = proc.presetCounter.load(); } };
     juce::Typeface::Ptr mediumFace, boldFace, lightFace, regularFace;
     std::unique_ptr<juce::Drawable> logo;
     juce::Path speedPath, darkPath, phasePath, ticksPath;      // serigraphie (unites du plugin)
@@ -97,7 +98,7 @@ private:
     bool footDown = false;
     Hit hover = Hit::none;
 
-    // pastille unique : barre de presets au repos, ligne d'etat pendant les reglages (fondu croise)
+    // pastille unique : barre de presets au repos, ligne d'etat entre les fleches pendant les reglages
     juce::String statusText, presetText;
     double statusUntil = 0.0;
     float statusAlpha = 0.0f;
@@ -110,8 +111,6 @@ private:
     bool dFootDown = false;
     Hit dHover = Hit::none;
     juce::String dStatusText, dPresetText;
-
-    std::unique_ptr<juce::AlertWindow> nameDialog;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Phase90Editor)
 };

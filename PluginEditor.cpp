@@ -1,7 +1,5 @@
 #include "PluginEditor.h"
 #include "BinaryData.h"
-#include "WigaWindowSize.h"
-#include "NineHandsGlow.h"
 
 using namespace juce;
 
@@ -194,7 +192,7 @@ void Phase90Editor::settleForCapture()
     footLevel = on ? 1.0f : 0.0f;
     syncLevel = proc.syncState() > 0 ? 1.0f : 0.0f;
     presetText = presetLine();
-    statusAlpha = Time::getMillisecondCounterHiRes() < statusUntil ? 1.0f : 0.0f;
+    statusAlpha = Time::getMillisecondCounterHiRes() < statusUntil && statusText.isNotEmpty() ? 1.0f : 0.0f;
     repaint();
 }
 
@@ -266,7 +264,7 @@ String Phase90Editor::speedText() const
 
 String Phase90Editor::presetLine() const
 {
-    return proc.presetName.isNotEmpty() ? proc.presetName : String ("Edited");
+    return proc.presets.line (proc.currentPreset.load(), (int) Phase90Processor::factoryPresets().size(), [] (int i) { return Phase90Processor::factoryPresets()[(size_t) i].name; });
 }
 
 void Phase90Editor::flash (const String& t, double seconds)
@@ -291,6 +289,7 @@ void Phase90Editor::timerCallback()
     const double now = Time::getMillisecondCounterHiRes();
     if (getPeer() != lastPeer || now - lastRendererCheckMs > 1000.0) { lastRendererCheckMs = now; useSoftwareRenderer(); }
     hostLock.track (*this);
+    sizeKeeper.tick (*this, getHeight(), [this] { return sizeHeight (NineHandsWindow::openIndex (JucePlugin_Name, proc.uiSizeIdx.load(), p9ui::numSizes)); }, [this] (int h) { setWindowHeight (h); });
     if (resizeSettle > 0 && --resizeSettle == 0) rebuildCaches();
     else if (resizeSettle == 0 && now - lastScaleCheckMs > 250.0)
     {
@@ -311,13 +310,12 @@ void Phase90Editor::timerCallback()
     const int pc = proc.presetCounter.load();
     const bool presetLoaded = pc != lastPresetCounter;
     lastPresetCounter = pc;
-    if (! presetLoaded)
+    if (presetLoaded) statusUntil = 0.0;                          // preset charge : son nom tout de suite
+    else
     {
-        if (std::abs (sp - lastSpeed) > 1.0e-5f)
-        {
-            flash (sd > 0 ? "Speed Inactive  (" + speedText() + ")" : "Speed  " + speedText());
-            proc.presetName = {};
-        }
+        // reglage du preset : son nom reste affiche, suivi de « * »
+        if (std::abs (sp - lastSpeed) > 1.0e-5f || block != lastBlock || sd != lastSync) proc.currentPreset = NineHandsPresets::editedIndex;
+        if (std::abs (sp - lastSpeed) > 1.0e-5f) flash (sd > 0 ? "Speed Inactive  (" + speedText() + ")" : "Speed  " + speedText());
         if (block != lastBlock) flash (block ? "Block  (R28 On)" : "Script '74  (R28 Off)");
         if (on != lastOn)       flash (on ? "Effect On" : "Bypass", 1.6);
         if (sd != lastSync)     flash (sd > 0 ? "Tempo Sync  " + speedText().fromFirstOccurrenceOf ("Sync ", false, false)
@@ -330,8 +328,7 @@ void Phase90Editor::timerCallback()
     if (const int learned = proc.lastLearned.exchange (-1); learned >= 0)
         flash (String (Phase90Processor::learnName (learned)) + " = CC " + String (proc.ccOf (learned).load()));
 
-    // ligne d'etat ou nom du preset, jamais les deux en meme temps (anti-scintillement) : bascule nette
-    statusAlpha = now < statusUntil ? 1.0f : 0.0f;
+    statusAlpha = now < statusUntil && statusText.isNotEmpty() ? 1.0f : 0.0f;       // la ligne d'etat remplace le nom du preset (sans fondu, jamais d'ecran vide) ; les fleches restent
     presetText = presetLine();
 
     // ---- lumieres
@@ -477,28 +474,22 @@ void Phase90Editor::drawBar (Graphics& g)
     g.fillRoundedRectangle (r.expanded (1.2f), r.getHeight() * 0.5f + 1.2f);
     g.setColour (barFill);
     g.fillRoundedRectangle (r, r.getHeight() * 0.5f);
-    g.setColour (barEdge.brighter (barHot && statusAlpha <= 0.0f ? 0.5f : 0.0f));
+    g.setColour (barEdge.brighter (barHot ? 0.5f : 0.0f));
     g.drawRoundedRectangle (r.reduced (0.25f), r.getHeight() * 0.5f, 0.5f);
     g.setFont (Font (FontOptions (mediumFace).withHeight (layout::presetFont)));
-    if (statusAlpha > 0.0f)
-    {
-        g.setColour (barInk);
-        g.drawFittedText (statusText, r.reduced (r.getHeight() * 0.5f, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
-        return;
-    }
-    const float a = 1.0f;
     auto arrow = [&] (Rectangle<float> ar, bool left, bool hot)
     {
         Path p; const auto c = ar.getCentre(); const float sz = 5.5f;
         if (left) p.addTriangle (c.x + sz * 0.6f, c.y - sz, c.x + sz * 0.6f, c.y + sz, c.x - sz * 0.8f, c.y);
         else      p.addTriangle (c.x - sz * 0.6f, c.y - sz, c.x - sz * 0.6f, c.y + sz, c.x + sz * 0.8f, c.y);
-        g.setColour (barInk.withAlpha ((hot ? 1.0f : 0.6f) * a));
+        g.setColour (barInk.withAlpha (hot ? 1.0f : 0.6f));
         g.fillPath (p);
     };
     arrow (r.withWidth (arrowW), true, hover == Hit::presetPrev);
     arrow (r.withTrimmedLeft (r.getWidth() - arrowW), false, hover == Hit::presetNext);
-    g.setColour (barInk.withAlpha ((hover == Hit::presetName ? 1.0f : 0.92f) * a));
-    g.drawFittedText (presetText, r.reduced (arrowW, 0.0f).toNearestInt(), Justification::centred, 1, 0.7f);
+    const bool status = statusAlpha > 0.0f;                    // la ligne d'etat remplace le nom du preset entre les fleches
+    g.setColour (barInk.withAlpha (status ? 1.0f : hover == Hit::presetName ? 1.0f : 0.92f));
+    g.drawFittedText (status ? statusText : presetText, r.reduced (arrowW, 0.0f).toNearestInt(), Justification::centred, 1, 0.6f);
 }
 
 //==============================================================================
@@ -532,20 +523,16 @@ void Phase90Editor::mouseDown (const MouseEvent& e)
         showContextMenu (h == Hit::foot ? 0 : h == Hit::phase ? 2 : h == Hit::sync ? 3 : -1);
         return;
     }
-    if (statusAlpha > 0.0f && layout::presetRect.contains (toUnits (e.position)))
-    {   // la ligne d'etat ne bloque pas : un clic fait revenir la barre de presets
-        statusUntil = 0.0;
-        return;
-    }
+    if (layout::presetRect.contains (toUnits (e.position))) statusUntil = 0.0;       // la ligne d'etat ne bloque pas les clics
     switch (h)
     {
         case Hit::phase:
             setParam ("block", proc.isBlock() ? 0.0f : 1.0f);
-            proc.presetName = {};
+            proc.currentPreset = NineHandsPresets::editedIndex;
             break;
         case Hit::sync:                       // OFF -> 1/4 -> 1/8 -> 1/2 -> OFF
             proc.cycleSync();
-            proc.presetName = {};
+            proc.currentPreset = NineHandsPresets::editedIndex;
             break;
         case Hit::foot:
             footDown = true;
@@ -567,7 +554,7 @@ void Phase90Editor::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails
 {
     const auto h = hitAt (toUnits (e.position));
     const float step = (std::abs (w.deltaY) > 1.0e-6f ? w.deltaY : w.deltaX) * (w.isReversed ? -1.0f : 1.0f);
-    if (h == Hit::phase && std::abs (step) > 0.0f) { setParam ("block", step > 0 ? 1.0f : 0.0f); proc.presetName = {}; }
+    if (h == Hit::phase && std::abs (step) > 0.0f) { setParam ("block", step > 0 ? 1.0f : 0.0f); proc.currentPreset = NineHandsPresets::editedIndex; }
 }
 
 //==============================================================================
@@ -575,33 +562,13 @@ void Phase90Editor::mouseWheelMove (const MouseEvent& e, const MouseWheelDetails
 //==============================================================================
 void Phase90Editor::stepPreset (int delta)
 {
-    const int n = (int) Phase90Processor::factoryPresets().size();
-    int cp = proc.getCurrentProgram();
-    if (proc.presetName != Phase90Processor::factoryPresets()[(size_t) jlimit (0, n - 1, cp)].name)
-        cp = delta > 0 ? -1 : 0;
-    proc.setCurrentProgram ((cp + delta + n) % n);
-    proc.updateHostDisplay (AudioProcessor::ChangeDetails().withProgramChanged (true));
+    userPresets.step (delta, proc.currentPreset.load(), (int) Phase90Processor::factoryPresets().size(), [this] (int i)
+    {
+        proc.setCurrentProgram (i);
+        proc.updateHostDisplay (AudioProcessor::ChangeDetails().withProgramChanged (true));
+    });
 }
 
-void Phase90Editor::askUserPresetName (int slot)
-{
-    nameDialog = std::make_unique<AlertWindow> ("Save User Preset " + String (slot), "Preset Name:", MessageBoxIconType::NoIcon, this);
-    nameDialog->addTextEditor ("name", proc.presetName.isNotEmpty() ? proc.presetName : "User " + String (slot));
-    if (auto* te = nameDialog->getTextEditor ("name")) te->setLookAndFeel (&menuLnf);   // clic droit : menu standard du plugin
-    nameDialog->addButton ("Save", 1, KeyPress (KeyPress::returnKey));
-    nameDialog->addButton ("Cancel", 0, KeyPress (KeyPress::escapeKey));
-    nameDialog->enterModalState (true, ModalCallbackFunction::create ([this, slot] (int r)
-    {
-        if (r == 1 && nameDialog != nullptr)
-        {
-            auto n = nameDialog->getTextEditorContents ("name").trim();
-            if (n.isEmpty()) n = "User " + String (slot);
-            proc.saveUserPreset (slot, n);
-            flash ("Saved  " + n);
-        }
-        nameDialog.reset();
-    }), false);
-}
 
 void Phase90Editor::showPresetMenu()
 {
@@ -611,29 +578,19 @@ void Phase90Editor::showPresetMenu()
     m.addSectionHeader ("Factory Presets");
     const auto& fp = Phase90Processor::factoryPresets();
     for (int i = 0; i < (int) fp.size(); ++i)
-        m.addItem (100 + i, String (i + 1) + ". " + fp[(size_t) i].name, true, proc.presetName == fp[(size_t) i].name);
+        NineHandsMenu::addItem (m, 100 + i, String (i + 1) + ". " + fp[(size_t) i].name, NineHandsMenu::icoDot, true, proc.currentPreset.load() == i);
     m.addSeparator();
-    PopupMenu load, save;
-    for (int s = 1; s <= 9; ++s)
-    {
-        const auto n = proc.userPresetName (s);
-        load.addItem (200 + s, "User " + String (s) + (n.isNotEmpty() ? "  " + n : String ("  (Empty)")), n.isNotEmpty());
-        save.addItem (300 + s, "User " + String (s) + (n.isNotEmpty() ? "  " + n + "  (Overwrite)" : String()));
-    }
-    m.addSubMenu ("Load User Preset", load);
-    m.addSubMenu ("Save User Preset", save);
-    m.showMenuAsync (PopupMenu::Options().withMousePosition(),          // toujours la ou l'on clique
+    userPresets.add (m, proc.currentPreset.load());
+    m.showMenuAsync (NineHandsWindow::centredOn (m, menuLnf, localAreaToGlobal (layout::presetRect.transformedBy (AffineTransform::scale (k())).getSmallestIntegerContainer())),
         [safe = Component::SafePointer<Phase90Editor> (this)] (int r)
         {
-            if (safe == nullptr || r == 0) return;
+            if (safe == nullptr || r == 0 || safe->userPresets.handle (r)) return;
             auto& pr = safe->proc;
             if (r >= 100 && r < 200)
             {
                 pr.setCurrentProgram (r - 100);
                 pr.updateHostDisplay (AudioProcessor::ChangeDetails().withProgramChanged (true));
             }
-            else if (r > 200 && r < 300) pr.loadUserPreset (r - 200);
-            else if (r > 300 && r < 400) safe->askUserPresetName (r - 300);
         });
 }
 
@@ -663,17 +620,9 @@ PopupMenu Phase90Editor::buildContextMenu (int learnIdx)
     PopupMenu factory;
     const auto& fp = Phase90Processor::factoryPresets();
     for (int i = 0; i < (int) fp.size(); ++i)
-        NineHandsMenu::addItem (factory, 100 + i, String (i + 1) + ". " + fp[(size_t) i].name, NineHandsMenu::icoDot, true, proc.presetName == fp[(size_t) i].name);
+        NineHandsMenu::addItem (factory, 100 + i, String (i + 1) + ". " + fp[(size_t) i].name, NineHandsMenu::icoDot, true, proc.currentPreset.load() == i);
     menu.addSubMenu ("Factory Presets", factory);
-    PopupMenu load, save;
-    for (int s = 1; s <= 9; ++s)
-    {
-        const auto n = proc.userPresetName (s);
-        load.addItem (200 + s, "User " + String (s) + (n.isNotEmpty() ? " : " + n : String ("  (Empty)")), n.isNotEmpty());
-        save.addItem (300 + s, "User " + String (s) + (n.isNotEmpty() ? " : " + n + "  (Overwrite)" : String()));
-    }
-    menu.addSubMenu ("Load User Preset", load);
-    menu.addSubMenu ("Save User Preset", save);
+    userPresets.add (menu, proc.currentPreset.load());
     menu.addSeparator();
 
     auto flag = [this] (const char* id) { return proc.apvts.getRawParameterValue (id)->load() > 0.5f; };
@@ -712,7 +661,7 @@ void Phase90Editor::showContextMenu (int learnIdx)
     menu.showMenuAsync (PopupMenu::Options().withMousePosition(),       // toujours la ou l'on clique
         [safe = Component::SafePointer<Phase90Editor> (this)] (int r)
         {
-            if (safe == nullptr || r == 0) return;
+            if (safe == nullptr || r == 0 || safe->userPresets.handle (r)) return;
             auto& ed = *safe;
             auto& pr = ed.proc;
             auto toggleFlag = [&] (const char* id) { ed.setParam (id, pr.apvts.getRawParameterValue (id)->load() > 0.5f ? 0.0f : 1.0f); };
@@ -725,10 +674,8 @@ void Phase90Editor::showContextMenu (int learnIdx)
                 pr.setCurrentProgram (r - 100);
                 pr.updateHostDisplay (AudioProcessor::ChangeDetails().withProgramChanged (true));
             }
-            else if (r > 200 && r < 300) pr.loadUserPreset (r - 200);
-            else if (r > 300 && r < 400) ed.askUserPresetName (r - 300);
-            else if (r == 520 || r == 521) { ed.setParam ("block", r == 521 ? 1.0f : 0.0f); pr.presetName = {}; }
-            else if (r >= 530 && r < 530 + Phase90Processor::numSyncStates) { ed.setParam ("syncdiv", (float) (r - 530)); pr.presetName = {}; }
+            else if (r == 520 || r == 521) { ed.setParam ("block", r == 521 ? 1.0f : 0.0f); pr.currentPreset = NineHandsPresets::editedIndex; }
+            else if (r >= 530 && r < 530 + Phase90Processor::numSyncStates) { ed.setParam ("syncdiv", (float) (r - 530)); pr.currentPreset = NineHandsPresets::editedIndex; }
             else if (r == 502) { toggleFlag ("stereo"); ed.flash (pr.apvts.getRawParameterValue ("stereo")->load() > 0.5f ? "Stereo Spread" : "Mono (Original)"); }
             else if (r == 504) toggleFlag ("ticklfo");
             else if (r == NineHandsWindow::idLatch || r == NineHandsWindow::idMomentary) ed.setParam ("ccmomentary", r == NineHandsWindow::idMomentary ? 1.0f : 0.0f);
